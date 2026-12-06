@@ -87,10 +87,11 @@ abstract class GenerateLocalizationUtilsJavaTask : DefaultTask() {
                 java.appendLine()
                 java.appendLine("        switch (language) {")
 
-                for (tag in languageTags) {
-                    if (!tag.contains('-')) {
+                for ((language, tags) in languageTags.groupBy { it.substringBefore('-') }) {
+                    val tag = tags.find { it == language } ?: tags.singleOrNull()
+                    if (tag != null) {
                         java.append("            case \"")
-                        java.append(escapeJavaString(tag))
+                        java.append(escapeJavaString(language))
                         java.append("\": return \"")
                         java.append(getLocalizationAssetName(tag))
                         java.appendLine("\";")

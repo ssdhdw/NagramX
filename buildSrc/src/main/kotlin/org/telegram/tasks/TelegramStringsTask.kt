@@ -83,27 +83,18 @@ abstract class TelegramStringsTask : DefaultTask() {
 
         // The plugin runs on the application now, so the default localization
         // is composed from two values/strings.xml files.
-        val defaultLocalizationFiles = stringsXml.files.toList()
+        val defaultLocalizationFiles = stringsXml.files.sortedBy { it.name }
 
 
         // Union of all string resources defined in all localizations.
         val allStrings = sortedSetOf<String>()
 
-        for (file in defaultLocalizationFiles) {
-            collectStrings(
-                file = file,
-                destination = allStrings
-            )
+        val localizationInputFiles = localizationFiles.files.sortedBy { it.name }
+        val forkStrings = mutableSetOf<String>()
+        for (file in defaultLocalizationFiles + localizationInputFiles) {
+            collectStrings(file, if (file.name == "strings.xml") allStrings else forkStrings)
         }
-
-        val localizationInputFiles = localizationFiles.files.toList()
-
-        for (file in localizationInputFiles) {
-            collectStrings(
-                file = file,
-                destination = allStrings
-            )
-        }
+        allStrings.addAll(forkStrings)
 
         // plural key -> forms that exist in at least one localization.
         val foundPlurals = HashMap<String, MutableSet<String>>()
@@ -145,12 +136,8 @@ abstract class TelegramStringsTask : DefaultTask() {
         // Build the final hash namespace and fail on collisions.
         val hashesByName = buildHashes(allStrings)
 
-        // Declare the entire string namespace in generated.xml and force-discard
-        // the same generated placeholders from resource shrinker's safe-mode heuristics.
-        generateResourceShrinkerRules(
-            stringsDir = stringsDir,
-            strings = allStrings
-        )
+        // Fork screens also use Android resource APIs directly.
+        generateResourceShrinkerRules(stringsDir, allStrings - forkStrings)
 
         generateStableIds(
             outputFile = stableIds,
@@ -328,7 +315,7 @@ abstract class TelegramStringsTask : DefaultTask() {
 
         for ((languageTag, files) in localizedFilesByTag) {
             addLocalization(
-                files = files,
+                files = if ('-' in languageTag) localizedFilesByTag[languageTag.substringBefore('-')].orEmpty() + files else files,
                 languageTag = languageTag
             )
         }
