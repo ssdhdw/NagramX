@@ -86,6 +86,14 @@ jobs:
           set -euo pipefail
           apk=(TMessagesProj/build/outputs/apk/release/*-arm64-v8a.apk)
           test "${#apk[@]}" -eq 1
+          python3 - "${apk[0]}" <<'PY'
+          import sys
+          from zipfile import ZIP_STORED, ZipFile
+          with ZipFile(sys.argv[1]) as apk:
+              emoji = apk.getinfo("assets/emoji.pack")
+              if emoji.compress_type != ZIP_STORED or emoji.file_size == 0:
+                  sys.exit("emoji.pack must be stored uncompressed for AssetManager.openFd")
+          PY
           certs=$("$ANDROID_HOME/build-tools/36.0.0/apksigner" verify --print-certs "${apk[0]}")
           fingerprint=$(awk '/^Signer #1 certificate SHA-256 digest:/ {print $NF}' <<< "$certs")
           test "$fingerprint" = "82ea125461f4be1c5d2e2939fe8ba03cdcd8bb5b9c9d234bfc09c8f2d042a7ba"
