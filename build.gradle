@@ -36,6 +36,9 @@ subprojects {
                 }
 
                 buildFeatures.buildConfig = true
+                if (project.plugins.hasPlugin('com.android.application')) {
+                    androidResources.ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*~:!optional:!licences:!*stmary*:!*eufb*'
+                }
             }
             if (plugins.hasPlugin('org.jetbrains.kotlin.android')) {
                 kotlin {

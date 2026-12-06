@@ -70,6 +70,7 @@ if (nativeTarget == 'SKIP') {
 }
 
 android {
+    buildFeatures.aidl = true
     defaultConfig.applicationId = APP_PACKAGE
 
     androidResources {
@@ -160,7 +161,7 @@ android {
 
     signingConfigs {
         release {
-            storeFile project.file('release.keystore')
+            storeFile project.file(System.getenv('NAGRAM_KEYSTORE_FILE') ?: 'release.keystore')
             storePassword keystorePwd
             keyAlias alias
             keyPassword pwd
@@ -243,7 +244,13 @@ dependencies {
     implementation 'org.nanohttpd:nanohttpd:2.3.1'
     compileOnly 'org.checkerframework:checker-qual:2.5.2'
     compileOnly 'org.checkerframework:checker-compat-qual:2.5.0'
+    implementation platform('com.google.firebase:firebase-bom:34.19.0')
     implementation 'com.google.firebase:firebase-messaging:25.1.2'
+    implementation 'com.google.firebase:firebase-pnv'
+    implementation 'com.google.firebase:firebase-appindexing:20.0.0'
+    implementation 'androidx.collection:collection:1.4.2'
+    implementation 'androidx.swiperefreshlayout:swiperefreshlayout:1.0.0'
+    testImplementation 'junit:junit:4.13.2'
     implementation 'com.google.firebase:firebase-crashlytics:20.1.0'
     implementation 'com.google.android.gms:play-services-cast-framework:22.3.1'
     implementation 'com.google.android.gms:play-services-maps:20.0.0'
@@ -271,7 +278,9 @@ dependencies {
     implementation "io.noties.markwon:ext-tables:4.6.2"
     implementation "io.noties.markwon:html:4.6.2"
     implementation "io.noties.markwon:inline-parser:4.6.2"
-    implementation "io.noties.markwon:ext-latex:4.6.2"
+    implementation('io.noties.markwon:ext-latex:4.6.2') {
+        exclude group: 'ru.noties', module: 'jlatexmath-android'
+    }
     // payment
     implementation('com.stripe:stripe-android:2.0.2') {
         exclude group: 'com.android.support', module: 'support-annotations'
@@ -304,9 +313,11 @@ dependencies {
 dependencies {
     implementation 'androidx.webkit:webkit:1.14.0'
     implementation 'com.neovisionaries:nv-websocket-client:2.14'
-    implementation project(':TMessagesProj_Modules:media3:media-lib-exoplayer')
-    implementation project(':TMessagesProj_Modules:media3:media-lib-exoplayer-dash')
-    implementation project(':TMessagesProj_Modules:media3:media-lib-exoplayer-hls')
-    implementation project(':TMessagesProj_Modules:media3:media-lib-decoder-ffmpeg')
-    implementation project(':TMessagesProj_Modules:media3:media-lib-session')
+    implementation 'androidx.media3:media3-exoplayer:1.11.1'
+    implementation 'androidx.media3:media3-exoplayer-dash:1.11.1'
+    implementation 'androidx.media3:media3-exoplayer-hls:1.11.1'
+    implementation 'androidx.media3:media3-decoder-ffmpeg:1.11.1'
+    implementation 'androidx.media3:media3-session:1.11.1'
+    implementation project(':TMessagesProj_Modules:webrtc')
+    implementation project(':TMessagesProj_Modules:jlatexmath')
 }
