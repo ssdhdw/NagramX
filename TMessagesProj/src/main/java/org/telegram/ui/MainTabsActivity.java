@@ -170,7 +170,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
         iBlur3SourceColor = new GlassSourceColor();
 
         // the pages are made by these two, and checkOptionalTabs() keeps them, the tabs and the pages together
-        newsTabShown = !MainTabsHelper.isContactsTabHidden() && getMessagesController().newsFeedAllowed();
+        newsTabShown = getMessagesController().newsFeedAllowed();
         callsTabShown = getMessagesController().callsTabShown();
 
         Bulletin.Delegate delegate = new Bulletin.Delegate() {
@@ -944,7 +944,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
             }
 
             java.util.Arrays.fill(replaceFragmentAtPosition, false);
-            newsTabShown = !hideContacts && getMessagesController().newsFeedAllowed();
+            newsTabShown = getMessagesController().newsFeedAllowed();
             lastHideContacts = hideContacts;
         }
 
@@ -1119,7 +1119,7 @@ public class MainTabsActivity extends ViewPagerActivity implements NotificationC
     }
 
     private void checkOptionalTabs() {
-        final boolean news = !MainTabsHelper.isContactsTabHidden() && getMessagesController().newsFeedAllowed();
+        final boolean news = getMessagesController().newsFeedAllowed();
         final boolean calls = getMessagesController().callsTabShown();
         final boolean newsChanged = news != newsTabShown, callsChanged = calls != callsTabShown;
         if (!newsChanged && !callsChanged) {
