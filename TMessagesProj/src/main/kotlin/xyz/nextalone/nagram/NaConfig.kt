@@ -1392,6 +1392,7 @@ object NaConfig {
             ConfigItem.configTypeBool,
             false
         )
+    val newsReadTopToBottom = addConfig("NewsReadTopToBottom", ConfigItem.configTypeBool, false)
     val mainTabsHideContacts =
         addConfig(
             "MainTabsHideContacts",

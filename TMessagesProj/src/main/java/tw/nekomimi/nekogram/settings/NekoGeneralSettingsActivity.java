@@ -224,6 +224,7 @@ public class NekoGeneralSettingsActivity extends BaseNekoXSettingsActivity {
             getString(R.string.SettingsOnly),
             getString(R.string.ChatsOnly)
     }, null));
+    private final AbstractConfigCell newsReadTopToBottom = cellGroup.appendCell(new ConfigCellTextCheck(NaConfig.INSTANCE.getNewsReadTopToBottom()));
     private final AbstractConfigCell dividerAppearance = cellGroup.appendCell(new ConfigCellDivider());
 
     // Blur
