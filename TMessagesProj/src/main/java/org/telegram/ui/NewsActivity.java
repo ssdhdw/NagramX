@@ -109,6 +109,9 @@ import org.telegram.ui.Components.UniversalRecyclerView;
 import org.telegram.ui.Components.inset.WindowAnimatedInsetsProvider;
 import org.telegram.ui.Components.ViewPagerFixed;
 
+import xyz.nextalone.nagram.NaConfig;
+
+import org.telegram.messenger.DialogObject;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
@@ -168,6 +171,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     private Boolean saveInterestsPillVisible;
     private View headerFade;
     private ActionBarMenuItem modeToggle;
+    private boolean oldestFirst = NaConfig.INSTANCE.getNewsReadTopToBottom().Bool();
     private boolean searching, searchResultsVisible;
     private int imeHeight, targetImeHeight;
     private String searchQuery = "";
@@ -213,7 +217,9 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         FlickerLoadingView loadingView;
         int caughtUpMessage = Utilities.random.nextInt(3);
         boolean loading, loaded, endReached, error, refreshPending, refreshing, retryRefresh;
-        boolean cacheLoading, cacheLoaded, latestRefreshInFlight, wantsOpenRefresh, hasNewer, jumpToNewest;
+        boolean cacheLoading, cacheLoaded, latestRefreshInFlight, wantsOpenRefresh;
+        int refreshGeneration;
+        TL_feed.FeedPosition newestSynced;
         long lastRefreshTime;
         TL_feed.FeedPosition offset, readPosition;
         Runnable readRunnable;
@@ -258,7 +264,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                 if (message == null || message.id <= 0 || message instanceof TLRPC.TL_messageService) continue;
                 if (addMessage(state, message, 0)) {
                     added++;
-                    if (hadItems && state.readPosition == null) {
+                    if (hadItems) {
                         state.unseenNewPosts.add(readKey(message));
                     }
                 }
@@ -393,6 +399,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                         return !isFullPageLoading(viewType) && super.onInterceptTouchEvent(event);
                     }
                 };
+                state.refreshLayout.setRefreshEdge(oldestFirst, state.list.getPaddingTop(), state.list.getPaddingBottom());
                 // The drop wears the tabs pill's glass: its fill, rim and tight shadow.
                 state.refreshLayout.setIndicatorGlass(getBaseSimpleGlass().factory, BlurredBackgroundProviderImpl.topPanelTabs(resourceProvider));
                 createNewPostsPill(context, viewType);
@@ -546,6 +553,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                     items.add(UItem.asCustom(state.emptyView, LayoutHelper.WRAP_CONTENT));
                 }
             }
+            if (oldestFirst && page != SEARCH) Collections.reverse(items);
             if (!items.isEmpty()) {
                 items.get(items.size() - 1).hideDivider = true;
             }
@@ -584,6 +592,9 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                 if (newState != RecyclerView.SCROLL_STATE_DRAGGING) return;
                 // The user's scroll takes over from a morph's anchor.
                 anchors[page] = null;
+                if (oldestFirst && page != SEARCH && state.loaded && !state.error && list.layoutManager.findFirstVisibleItemPosition() < 5) {
+                    loadFeed(page, false);
+                }
                 if (page != SEARCH) closeEmptySearch();
                 else if (getParentActivity() != null) AndroidUtilities.hideKeyboard(getParentActivity().getCurrentFocus());
             }
@@ -593,7 +604,10 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                     trackNewPostsSeen(page);
                     updateNewPostsPill(page, true);
                 }
-                if (dy >= 0 && list.layoutManager.findLastVisibleItemPosition() >= list.adapter.getItemCount() - 5 && !state.error) loadFeed(page, false);
+                boolean nearHistory = oldestFirst && page != SEARCH
+                        ? dy < 0 && list.layoutManager.findFirstVisibleItemPosition() < 5
+                        : dy >= 0 && list.layoutManager.findLastVisibleItemPosition() >= list.adapter.getItemCount() - 5;
+                if (nearHistory && !state.error) loadFeed(page, false);
                 if (page == 1) markVisibleRead(state);
                 // [NEWS-MORPH] A morph relayouts the list every frame: the reads follow on the telemetry tick and the
                 // prefetch once the rows have landed (onMorphEnd), not for every in-between layout.
@@ -739,7 +753,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
             if (state.list != null && state.list.getPaddingTop() != listTop) {
                 state.list.setPadding(0, listTop, 0, state.list.getPaddingBottom());
             }
-            if (state.refreshLayout != null) state.refreshLayout.setIndicatorTop(listTop);
+            if (state.refreshLayout != null) state.refreshLayout.setRefreshEdge(oldestFirst, listTop, state.list.getPaddingBottom());
         }
         updateSearchField();
         if (headerFade != null && headerFade.getLayoutParams().height != top + dp(8)) {
@@ -892,7 +906,8 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         state.retryRefresh = refresh;
         if (refresh) {
             state.unseenNewPosts.clear();
-            state.hasNewer = false;
+            state.refreshGeneration++;
+            state.latestRefreshInFlight = false;
             if (page == 0 || page == 1) {
                 state.lastRefreshTime = System.currentTimeMillis();
                 updateNewPostsPill(page, true);
@@ -931,7 +946,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                 else update(state);
                 return;
             }
-            ReadingPosition reading = refresh && page != SEARCH && !state.jumpToNewest ? captureReadingPosition(state) : null;
+            ReadingPosition reading = page != SEARCH && (refresh || oldestFirst) ? captureReadingPosition(state) : null;
             boolean cascade = refresh || !state.loaded;
             state.loaded = true;
             state.refreshing = false;
@@ -975,18 +990,10 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                 TL_feed.TL_feedMessages feed = (TL_feed.TL_feedMessages) response;
                 cachePeers(feed.users, feed.chats);
                 if (feed.read_max_position != null && isNewer(feed.read_max_position, state.readPosition)) state.readPosition = feed.read_max_position;
+                if (refresh || state.newestSynced == null) state.newestSynced = newestPosition(feed);
                 count = feed.messages.size();
                 for (TLRPC.Message message : feed.messages) if (addMessage(state, message)) added++;
-                // Prefer the server cursor; older responses may only include messages.
-                if (feed.min_position != null) {
-                    state.offset = feed.min_position;
-                } else if (!feed.messages.isEmpty()) {
-                    TLRPC.Message last = feed.messages.get(feed.messages.size() - 1);
-                    state.offset = new TL_feed.FeedPosition();
-                    state.offset.date = last.date;
-                    state.offset.peer = last.peer_id;
-                    state.offset.id = last.id;
-                }
+                if (!feed.messages.isEmpty()) state.offset = oldestPosition(feed);
             } else if (!(response instanceof TL_feed.TL_feedMessagesNotModified)) {
                 state.error = true;
             }
@@ -1004,11 +1011,10 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
             // Unanimated so the item animator doesn't fight the cascade.
             if (cascade) state.list.adapter.update(false);
             else update(state);
-            if (refresh && !state.error && state.list != null) {
+            if (!state.error && state.list != null) {
                 if (reading != null) restoreReadingPosition(state, reading);
-                else state.list.scrollToPosition(0);
+                else if (refresh) state.list.scrollToPosition(0);
             }
-            if (refresh) state.jumpToNewest = false;
             if (cascade) cascade(state.list);
             if (refresh && state.refreshLayout != null) state.refreshLayout.setRefreshing(false);
             if (page == 1 && state.list != null) state.list.post(() -> markVisibleRead(state));
@@ -1052,6 +1058,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     }
 
     @Override public void onParentTabAppear() {
+        checkReadingOrder();
         checkFontSize();
         // [NEWS-FIRST] News and Chats are swiped between: the feed stays exactly where it was (no cascade of its rows, no
         // interests block coming back) unless it loads something new.
@@ -1063,9 +1070,26 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     @Override public void onResume() {
         super.onResume();
         if (parentLayout == null || !parentLayout.isInPreviewMode()) hidePreviewBlur();
+        checkReadingOrder();
         checkFontSize();
         if (wasSelected && pager != null) {
             maybeRefreshOnOpen(pager.getCurrentPosition());
+        }
+    }
+
+    private void checkReadingOrder() {
+        boolean next = NaConfig.INSTANCE.getNewsReadTopToBottom().Bool();
+        if (next == oldestFirst) return;
+        oldestFirst = next;
+        updateListPaddings();
+        for (int page = 0; page < SEARCH; page++) {
+            FeedState state = feeds[page];
+            if (state.list == null) continue;
+            ReadingPosition reading = captureReadingPosition(state);
+            state.list.adapter.update(false);
+            restoreReadingPosition(state, reading);
+            if (state.newPostsArrow != null) state.newPostsArrow.setRotation(next ? 180 : 0);
+            updateNewPostsPill(page, false);
         }
     }
 
@@ -1356,10 +1380,6 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     @Override public void onParentScrollToTop() {
         int page = searchResultsVisible ? SEARCH : pager != null ? pager.getCurrentPosition() : -1;
         if (page < 0 || feeds[page].list == null) return;
-        if (page == 1 && feeds[1].hasNewer) {
-            onNewPostsPillClick(1);
-            return;
-        }
         scrollToTopOfPage(page);
     }
 
@@ -3063,6 +3083,8 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                     for (TLRPC.Message message : cache.messages) {
                         addMessage(state, message);
                     }
+                    // Older caches may include live updates preceding a gap. Reconcile this window once.
+                    state.newestSynced = positionOf(cache.messages.get(cache.messages.size() - 1));
                     state.offset = cache.offset;
                     state.readPosition = cache.readPosition;
                     state.loaded = true;
@@ -3124,17 +3146,12 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         FeedState state = feeds[page];
         if (state.latestRefreshInFlight || state.refreshing) return;
         state.latestRefreshInFlight = true;
-        TLObject request;
-        if (page == 0) {
-            TL_feed.TL_feed_getForYou req = new TL_feed.TL_feed_getForYou();
-            req.limit = PAGE_SIZE;
-            request = req;
-        } else {
-            TL_feed.TL_feed_getFeed req = new TL_feed.TL_feed_getFeed();
-            req.limit = PAGE_SIZE;
-            req.offset_position = null;
-            request = req;
+        if (page == 1) {
+            fetchAddedUpdates(state, state.refreshGeneration, null, new ArrayList<>(), new HashSet<>());
+            return;
         }
+        TL_feed.TL_feed_getForYou request = new TL_feed.TL_feed_getForYou();
+        request.limit = PAGE_SIZE;
         int requestId = getConnectionsManager().sendRequest(request, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
             if (destroyed) return;
             state.latestRefreshInFlight = false;
@@ -3144,7 +3161,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
             boolean hadItems = hasMessageItems(state);
             ReadingPosition reading = captureReadingPosition(state);
 
-            if (page == 0 && response instanceof TL_feed.ForYouFeed) {
+            if (response instanceof TL_feed.ForYouFeed) {
                 TL_feed.ForYouFeed feed = (TL_feed.ForYouFeed) response;
                 Long recommendation = (feed.flags & 1) != 0 ? feed.recommendation_id : null;
                 cachePeers(feed.users, feed.chats);
@@ -3193,56 +3210,101 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
                         });
                     }
                 }
-            } else if (page == 1 && response instanceof TL_feed.TL_feedMessages) {
+            }
+        }));
+        getConnectionsManager().bindRequestToGuid(requestId, classGuid);
+    }
+
+    private static TL_feed.FeedPosition positionOf(TLRPC.Message message) {
+        TL_feed.FeedPosition position = new TL_feed.FeedPosition();
+        position.date = message.date;
+        position.id = message.id;
+        position.peer = message.peer_id;
+        return position;
+    }
+
+    private static TL_feed.FeedPosition newestPosition(TL_feed.TL_feedMessages feed) {
+        return feed.max_position != null ? feed.max_position :
+                feed.messages.isEmpty() ? null : positionOf(feed.messages.get(0));
+    }
+
+    private static TL_feed.FeedPosition oldestPosition(TL_feed.TL_feedMessages feed) {
+        return feed.min_position != null ? feed.min_position :
+                feed.messages.isEmpty() ? null : positionOf(feed.messages.get(feed.messages.size() - 1));
+    }
+
+    // Fetch the interval back to our last successful refresh. Publish it atomically so a
+    // failed page or a retry can never leave a hole between the newest posts and the reader.
+    private void fetchAddedUpdates(FeedState state, int generation, TL_feed.FeedPosition cursor,
+                                   ArrayList<TLRPC.Message> pending, HashSet<String> cursors) {
+        TL_feed.TL_feed_getFeed request = new TL_feed.TL_feed_getFeed();
+        request.limit = PAGE_SIZE;
+        request.min_position = state.newestSynced;
+        request.offset_position = cursor;
+        int id = getConnectionsManager().sendRequest(request, (response, error) -> AndroidUtilities.runOnUIThread(() -> {
+            if (destroyed || generation != state.refreshGeneration) return;
+            if (response instanceof TL_feed.TL_feedMessages) {
                 TL_feed.TL_feedMessages feed = (TL_feed.TL_feedMessages) response;
                 cachePeers(feed.users, feed.chats);
                 if (feed.read_max_position != null && isNewer(feed.read_max_position, state.readPosition)) {
                     state.readPosition = feed.read_max_position;
                 }
-                boolean hasOverlap = false;
+                boolean reachedBoundary = false;
                 for (TLRPC.Message message : feed.messages) {
-                    if (message != null && message.peer_id != null && state.messageKeys.contains(MessageObject.getDialogId(message) + ":" + message.id)) {
-                        hasOverlap = true;
+                    if (message.peer_id == null) continue;
+                    TL_feed.FeedPosition boundary = request.min_position;
+                    if (boundary != null && (message.date < boundary.date || message.id == boundary.id &&
+                            MessageObject.getDialogId(message) == DialogObject.getPeerDialogId(boundary.peer))) {
+                        reachedBoundary = true;
                         break;
                     }
+                    pending.add(message);
                 }
-                if (hadItems && !hasOverlap && feed.messages.size() >= PAGE_SIZE) {
-                    // Gap of newer posts above our cached window, matching iOS AddedFeedContext.State.hasNewer.
-                    state.hasNewer = true;
-                    updateNewPostsPill(1, true);
+                TL_feed.FeedPosition next = oldestPosition(feed);
+                if (!reachedBoundary && feed.messages.size() >= PAGE_SIZE && next != null) {
+                    String key = DialogObject.getPeerDialogId(next.peer) + ":" + next.id;
+                    if (cursors.add(key)) {
+                        fetchAddedUpdates(state, generation, next, pending, cursors);
+                        return;
+                    }
                 } else {
-                    int insertIndex = 0;
-                    ArrayList<String> newKeys = new ArrayList<>();
-                    for (TLRPC.Message message : feed.messages) {
-                        int before = state.items.size();
-                        if (addMessage(state, message, insertIndex)) {
-                            if (state.items.size() > before) insertIndex++;
-                            newKeys.add(readKey(message));
-                        }
-                    }
-                    if (insertIndex > 0) {
-                        if (hadItems && state.readPosition == null) {
-                            state.unseenNewPosts.addAll(newKeys);
-                        }
-                        saveFeedCache(1);
-                        if (state.list != null) {
-                            state.list.adapter.update(false);
-                            restoreReadingPosition(state, reading);
-                            state.list.post(() -> {
-                                updateSearchField();
-                                trackNewPostsSeen(1);
-                                updateNewPostsPill(1, true);
-                                prefetch(1);
-                                placeAds(1);
-                            });
-                        }
-                    } else {
-                        updateNewPostsPill(1, true);
-                    }
+                    mergeAddedUpdates(state, pending);
                 }
             }
+            state.latestRefreshInFlight = false;
+            if (state.refreshLayout != null) state.refreshLayout.setRefreshing(false);
         }));
-        getConnectionsManager().bindRequestToGuid(requestId, classGuid);
+        getConnectionsManager().bindRequestToGuid(id, classGuid);
+    }
+
+    private void mergeAddedUpdates(FeedState state, ArrayList<TLRPC.Message> messages) {
+        if (messages.isEmpty()) return;
+        ReadingPosition reading = captureReadingPosition(state);
+        int index = 0;
+        for (TLRPC.Message message : messages) {
+            // Live updates may already precede this response.
+            while (index < state.items.size() && ((MessageObject) state.items.get(index)).messageOwner.date > message.date) index++;
+            int before = state.items.size();
+            if (addMessage(state, message, index)) {
+                state.unseenNewPosts.add(readKey(message));
+                if (state.items.size() > before) index++;
+            } else if (index < before && readKey(((MessageObject) state.items.get(index)).messageOwner).equals(readKey(message))) {
+                index++;
+            }
+        }
+        state.newestSynced = positionOf(messages.get(0));
+        saveFeedCache(1);
+        if (state.list != null) {
+            state.list.adapter.update(false);
+            restoreReadingPosition(state, reading);
+            state.list.post(() -> {
+                updateSearchField();
+                trackNewPostsSeen(1);
+                updateNewPostsPill(1, true);
+                prefetch(1);
+                placeAds(1);
+            });
+        }
     }
 
     private void createNewPostsPill(Context context, int page) {
@@ -3270,6 +3332,7 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
 
         ImageView arrow = new ImageView(context);
         arrow.setImageResource(R.drawable.news_arrow_up);
+        arrow.setRotation(oldestFirst ? 180 : 0);
         arrow.setColorFilter(new PorterDuffColorFilter(accentColor, PorterDuff.Mode.SRC_IN));
         content.addView(arrow, LayoutHelper.createLinear(16, 16, Gravity.CENTER_VERTICAL));
 
@@ -3308,110 +3371,55 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
         state.newPostsPillContainer.setTranslationY(getNewPostsPillTop(page));
     }
 
-    /** Port of Telegram iOS NewsForYouNewPosts.noteVisible: posts wholly on screen and below are marked seen. */
     private void trackNewPostsSeen(int page) {
-        if (destroyed || searching || page != 0 && page != 1) return;
-        if (pager != null && pager.getCurrentPosition() != page) return;
+        if (destroyed || searching || page == SEARCH || pager != null && pager.getCurrentPosition() != page) return;
         FeedState state = feeds[page];
-        if (state.unseenNewPosts.isEmpty() || state.list == null || state.list.getChildCount() == 0) return;
-        UniversalRecyclerView list = state.list;
-        int viewportTop = Math.round(getNewPostsPillTop(page));
-        int viewportBottom = list.getHeight() - list.getPaddingBottom();
-        View firstRow = list.layoutManager.findViewByPosition(0);
-        if ((firstRow != null && firstRow.getTop() >= viewportTop - dp(1)) || !list.canScrollVertically(-1)) {
-            state.unseenNewPosts.clear();
-            return;
-        }
-        int topmostWhole = -1;
-        for (int i = 0; i < list.getChildCount(); i++) {
-            View child = list.getChildAt(i);
-            int pos = list.getChildAdapterPosition(child);
-            if (pos < 0) continue;
-            if (child.getTop() >= viewportTop - dp(1) && child.getBottom() <= viewportBottom + dp(1)) {
-                if (topmostWhole < 0 || pos < topmostWhole) topmostWhole = pos;
+        if (state.list == null || state.unseenNewPosts.isEmpty()) return;
+        int top = Math.round(getNewPostsPillTop(page));
+        int bottom = state.list.getHeight() - state.list.getPaddingBottom();
+        for (int i = 0; i < state.list.getChildCount(); i++) {
+            View child = state.list.getChildAt(i);
+            if (child instanceof FeedItemCell && child.getBottom() > top && child.getTop() < bottom) {
+                MessageObject message = ((FeedItemCell) child).getMessage();
+                if (message != null) state.unseenNewPosts.remove(readKey(message.messageOwner));
             }
-        }
-        if (topmostWhole >= 0) {
-            HashSet<String> keep = new HashSet<>();
-            for (int i = 0; i < topmostWhole; i++) {
-                UItem item = list.adapter.getItem(i);
-                if (item != null && item.object instanceof MessageObject) {
-                    String key = readKey(((MessageObject) item.object).messageOwner);
-                    if (state.unseenNewPosts.contains(key)) keep.add(key);
-                }
-            }
-            state.unseenNewPosts.retainAll(keep);
         }
     }
 
-    private int findFirstVisibleAdapterPosition(int page) {
+    private int unreadBeyondViewport(int page, boolean nearest) {
         FeedState state = feeds[page];
-        if (state.list == null || state.list.getChildCount() == 0) return -1;
-        int viewportTop = Math.round(getNewPostsPillTop(page));
-        int first = -1;
+        int count = 0;
+        if (state.list == null || state.list.getChildCount() == 0 || state.unseenNewPosts.isEmpty() && (page == 0 || state.readPosition == null)) return nearest ? -1 : 0;
+        int top = Math.round(getNewPostsPillTop(page));
+        int bottom = state.list.getHeight() - state.list.getPaddingBottom();
+        int step = oldestFirst ? 1 : -1;
+        int edge = -1;
         for (int i = 0; i < state.list.getChildCount(); i++) {
             View child = state.list.getChildAt(i);
             int pos = state.list.getChildAdapterPosition(child);
-            if (pos < 0) continue;
-            if (child.getBottom() > viewportTop + dp(1)) {
-                if (first < 0 || pos < first) first = pos;
+            if (pos < 0 || child.getBottom() <= top || child.getTop() >= bottom) continue;
+            if (edge < 0 || (oldestFirst ? pos > edge : pos < edge)) edge = pos;
+        }
+        if (edge >= 0) for (int i = edge + step; i >= 0 && i < state.list.adapter.getItemCount(); i += step) {
+            UItem item = state.list.adapter.getItem(i);
+            if (item == null || !(item.object instanceof MessageObject)) continue;
+            TLRPC.Message msg = ((MessageObject) item.object).messageOwner;
+            if (state.unseenNewPosts.contains(readKey(msg)) || page == 1 && state.readPosition != null &&
+                    (msg.date > state.readPosition.date || msg.date == state.readPosition.date && msg.id > state.readPosition.id)) {
+                if (nearest) return i;
+                count++;
             }
         }
-        return first;
+        return nearest ? -1 : count;
     }
 
     private void updateNewPostsPill(int page, boolean animated) {
         if (page != 0 && page != 1) return;
         FeedState state = feeds[page];
         if (state.newPostsPill == null) return;
-        String title = null;
-        if (!searching) {
-            if (page == 0) {
-                if (!state.unseenNewPosts.isEmpty() && state.list != null) {
-                    int firstVisible = findFirstVisibleAdapterPosition(0);
-                    if (firstVisible > 0) {
-                        int countAbove = 0;
-                        for (int i = 0; i < firstVisible; i++) {
-                            UItem item = state.list.adapter.getItem(i);
-                            if (item != null && item.object instanceof MessageObject) {
-                                if (state.unseenNewPosts.contains(readKey(((MessageObject) item.object).messageOwner))) {
-                                    countAbove++;
-                                }
-                            }
-                        }
-                        if (countAbove > 0) {
-                            title = getString(R.string.NewsNewPosts);
-                        }
-                    }
-                }
-            } else {
-                if (state.hasNewer) {
-                    title = getString(R.string.NewsNewPosts);
-                } else if (state.list != null) {
-                    int firstVisible = findFirstVisibleAdapterPosition(1);
-                    if (firstVisible > 0) {
-                        int unreadAbove = 0;
-                        for (int i = 0; i < firstVisible; i++) {
-                            UItem item = state.list.adapter.getItem(i);
-                            if (item != null && item.object instanceof MessageObject) {
-                                TLRPC.Message msg = ((MessageObject) item.object).messageOwner;
-                                if (state.readPosition != null) {
-                                    TL_feed.FeedPosition pos = new TL_feed.FeedPosition();
-                                    pos.date = msg.date;
-                                    pos.id = msg.id;
-                                    if (isNewer(pos, state.readPosition)) unreadAbove++;
-                                } else if (state.unseenNewPosts.contains(readKey(msg))) {
-                                    unreadAbove++;
-                                }
-                            }
-                        }
-                        if (unreadAbove > 0) {
-                            title = LocaleController.formatString(R.string.NewsNewPostsCount, unreadAbove);
-                        }
-                    }
-                }
-            }
-        }
+        int count = searching ? 0 : unreadBeyondViewport(page, false);
+        String title = count == 0 ? null : page == 0 ? getString(R.string.NewsNewPosts)
+                : LocaleController.formatString(R.string.NewsNewPostsCount, count);
         boolean visible = title != null;
         if (visible) {
             if (state.newPostsText != null && !TextUtils.equals(state.newPostsText.getText(), title)) {
@@ -3451,16 +3459,8 @@ public class NewsActivity extends BaseFragment implements MainTabsActivity.TabFr
     private void onNewPostsPillClick(int page) {
         if (page != 0 && page != 1) return;
         FeedState state = feeds[page];
-        if (page == 1 && state.hasNewer) {
-            state.hasNewer = false;
-            updateNewPostsPill(1, true);
-            state.jumpToNewest = true;
-            loadFeed(1, true);
-            return;
-        }
-        state.unseenNewPosts.clear();
-        updateNewPostsPill(page, true);
-        scrollToTopOfPage(page);
+        int position = unreadBeyondViewport(page, true);
+        if (position >= 0) state.list.layoutManager.scrollToPositionWithOffset(position, 0);
     }
 
     /** Moves the tabs' indicator with a swipe, and settles it where the pager lands; a tapped tab animates its own. */

@@ -43,6 +43,7 @@ public class FeedRefreshLayout extends FrameLayout implements Theme.Colorable {
     private final int touchSlop;
     private float downX, downY, pull;
     private boolean eligible, dragging, refreshing;
+    private int pullDirection = 1;
     private int pointerId = -1;
 
     public FeedRefreshLayout(Context context, View scrollingChild, Theme.ResourcesProvider resourcesProvider, Runnable onRefresh) {
@@ -96,17 +97,17 @@ public class FeedRefreshLayout extends FrameLayout implements Theme.Colorable {
                 pointerId = event.getPointerId(0);
                 downX = event.getX();
                 downY = event.getY();
-                eligible = !refreshing && !scrollingChild.canScrollVertically(-1);
+                eligible = !refreshing && !scrollingChild.canScrollVertically(-pullDirection);
                 dragging = false;
                 break;
             case MotionEvent.ACTION_MOVE:
                 int index = event.findPointerIndex(pointerId);
                 if (eligible && index >= 0) {
                     float dx = event.getX(index) - downX;
-                    float dy = event.getY(index) - downY;
+                    float dy = pullDirection * (event.getY(index) - downY);
                     if (Math.abs(dx) > touchSlop && Math.abs(dx) > Math.abs(dy) || dy < -touchSlop) {
                         eligible = false;
-                    } else if (dy > touchSlop && dy > Math.abs(dx) && !scrollingChild.canScrollVertically(-1)) {
+                    } else if (dy > touchSlop && dy > Math.abs(dx) && !scrollingChild.canScrollVertically(-pullDirection)) {
                         dragging = true;
                         getParent().requestDisallowInterceptTouchEvent(true);
                         return true;
@@ -132,13 +133,13 @@ public class FeedRefreshLayout extends FrameLayout implements Theme.Colorable {
                     finishPull(false);
                     break;
                 }
-                pull = Math.min(dp(112), Math.max(0, (event.getY(index) - downY - touchSlop) * .5f));
+                pull = Math.min(dp(112), Math.max(0, (pullDirection * (event.getY(index) - downY) - touchSlop) * .5f));
                 indicator.animate().cancel();
                 indicator.setVisibility(VISIBLE);
                 indicator.setAlpha(Math.min(1f, pull / dp(48)));
-                indicator.setTranslationY((pull - dp(40)) / 2f);
+                indicator.setTranslationY(pullDirection * (pull - dp(40)) / 2f);
                 scrollingChild.animate().cancel();
-                scrollingChild.setTranslationY(pull);
+                scrollingChild.setTranslationY(pullDirection * pull);
                 float dragPercent = Math.min(1f, pull / dp(72));
                 float adjustedPercent = Math.max(dragPercent - .4f, 0) * 5f / 3f;
                 progress.setArrowEnabled(true);
@@ -171,11 +172,15 @@ public class FeedRefreshLayout extends FrameLayout implements Theme.Colorable {
         }
     }
 
-    /** The drop comes out under a header that the list scrolls beneath. */
-    public void setIndicatorTop(int top) {
+    /** Start the refresh gesture and its indicator at the edge containing the newest posts. */
+    public void setRefreshEdge(boolean fromBottom, int top, int bottom) {
         LayoutParams params = (LayoutParams) indicator.getLayoutParams();
-        if (params.topMargin == top) return;
+        int gravity = (fromBottom ? Gravity.BOTTOM : Gravity.TOP) | Gravity.CENTER_HORIZONTAL;
+        pullDirection = fromBottom ? -1 : 1;
+        if (params.gravity == gravity && params.topMargin == top && params.bottomMargin == bottom) return;
+        params.gravity = gravity;
         params.topMargin = top;
+        params.bottomMargin = bottom;
         indicator.requestLayout();
     }
 
@@ -187,18 +192,18 @@ public class FeedRefreshLayout extends FrameLayout implements Theme.Colorable {
         if (refreshing) {
             indicator.setVisibility(VISIBLE);
             if (!wasRefreshing) progress.start();
-            indicator.animate().translationY(dp(16)).alpha(1).setDuration(180).start();
-            scrollingChild.animate().translationY(dp(72)).setDuration(180).start();
+            indicator.animate().translationY(pullDirection * dp(16)).alpha(1).setDuration(180).start();
+            scrollingChild.animate().translationY(pullDirection * dp(72)).setDuration(180).start();
         } else {
             scrollingChild.animate().translationY(0).setDuration(180).start();
-            indicator.animate().translationY(-dp(20)).alpha(0).setDuration(180)
+            indicator.animate().translationY(-pullDirection * dp(20)).alpha(0).setDuration(180)
                     .withEndAction(this::resetIndicator).start();
         }
     }
 
     private void resetIndicator() {
         indicator.setVisibility(INVISIBLE);
-        indicator.setTranslationY(-dp(48));
+        indicator.setTranslationY(-pullDirection * dp(48));
         indicator.setAlpha(0);
         progress.stop();
         pull = 0;
