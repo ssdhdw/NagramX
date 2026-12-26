@@ -7359,6 +7359,7 @@ public class LaunchActivity extends BasePermissionsActivity implements INavigati
     protected void onResume() {
         super.onResume();
         WidgetMedia.onAppPaused(false);
+        ApplicationLoader.startPushService();
         isResumed = true;
         PipCoordinator.getInstance().onActivityResume(this);
         if (onResumeStaticCallback != null) {

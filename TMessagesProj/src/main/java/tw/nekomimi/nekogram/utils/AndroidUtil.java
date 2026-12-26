@@ -119,9 +119,13 @@ public class AndroidUtil {
             NaConfig.INSTANCE.getPushServiceType().setConfigInt(1);
             NaConfig.INSTANCE.getPushServiceTypeInAppDialog().setConfigBool(false);
         } else {
-            SharedPreferences.Editor editor = MessagesController.getGlobalNotificationsSettings().edit();
-            editor.putBoolean("pushService", true).apply();
-            editor.putBoolean("pushConnection", true).apply();
+            for (int account = 0; account < UserConfig.MAX_ACCOUNT_COUNT; account++) {
+                if (!UserConfig.getInstance(account).isClientActivated()) continue;
+                MessagesController.getNotificationsSettings(account).edit()
+                        .putBoolean("pushService", true)
+                        .putBoolean("pushConnection", true).apply();
+                ConnectionsManager.getInstance(account).setPushConnectionEnabled(true);
+            }
             NaConfig.INSTANCE.getPushServiceType().setConfigInt(0);
             NaConfig.INSTANCE.getPushServiceTypeInAppDialog().setConfigBool(true);
         }

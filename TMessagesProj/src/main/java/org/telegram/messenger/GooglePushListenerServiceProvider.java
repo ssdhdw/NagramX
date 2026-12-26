@@ -41,19 +41,18 @@ public class GooglePushListenerServiceProvider implements PushListenerController
                 FirebaseMessaging.getInstance().getToken()
                         .addOnCompleteListener(task -> {
                             SharedConfig.pushStringGetTimeEnd = SystemClock.elapsedRealtime();
-                            if (!task.isSuccessful()) {
+                            if (!task.isSuccessful() || TextUtils.isEmpty(task.getResult())) {
                                 FileLog.d("Failed to get regid");
                                 SharedConfig.pushStringStatus = "__FIREBASE_FAILED__";
+                                ApplicationLoader.onPushProviderFailed();
                                 PushListenerController.sendRegistrationToServer(getPushType(), null);
                                 return;
                             }
-                            String token = task.getResult();
-                            if (!TextUtils.isEmpty(token)) {
-                                PushListenerController.sendRegistrationToServer(getPushType(), token);
-                            }
+                            PushListenerController.sendRegistrationToServer(getPushType(), task.getResult());
                         });
             } catch (Throwable e) {
                 FileLog.e(e);
+                ApplicationLoader.onPushProviderFailed();
             }
         });
     }

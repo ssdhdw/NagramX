@@ -364,17 +364,19 @@ object NaConfig {
             ConfigItem.configTypeBool,
             false
         )
+    // The fallback Telegram app ID has no matching NagramX Firebase sender.
+    private val useInternalPush = org.telegram.messenger.BuildConfig.APP_ID == 6
     val pushServiceType =
         addConfig(
             "PushServiceType",
             ConfigItem.configTypeInt,
-            1
+            if (useInternalPush) 0 else 1
         )
     val pushServiceTypeInAppDialog =
         addConfig(
             "PushServiceTypeInAppDialog",
             ConfigItem.configTypeBool,
-            false
+            useInternalPush
         )
     val pushServiceTypeUnifiedGateway =
         addConfig(

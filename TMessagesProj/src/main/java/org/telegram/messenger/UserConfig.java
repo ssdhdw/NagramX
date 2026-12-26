@@ -266,6 +266,7 @@ public class UserConfig extends BaseController {
             TLRPC.User oldUser = currentUser;
             currentUser = user;
             clientUserId = user.id;
+            if (oldUser == null) ApplicationLoader.startPushService();
             checkPremiumSelf(oldUser, user);
         }
     }
@@ -505,6 +506,7 @@ public class UserConfig extends BaseController {
                 break;
             }
         }
+        ApplicationLoader.startPushService();
         if (!hasActivated) {
             SharedConfig.clearConfig();
         }

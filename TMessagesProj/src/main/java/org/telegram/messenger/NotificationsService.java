@@ -14,11 +14,9 @@ import android.app.NotificationManager;
 import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
-import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
-import android.util.Log;
 
 import androidx.core.app.NotificationCompat;
 
@@ -33,7 +31,7 @@ public class NotificationsService extends Service {
         if (NaConfig.INSTANCE.getPushServiceTypeInAppDialog().Bool()) {
             String CHANNEL_ID = "push_service_channel";
             NotificationManager notificationManager = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-            NotificationChannel channel = new NotificationChannel(CHANNEL_ID, LocaleController.getString(R.string.NagramXPushService), NotificationManager.IMPORTANCE_DEFAULT);
+            NotificationChannel channel = new NotificationChannel(CHANNEL_ID, LocaleController.getString(R.string.NagramXPushService), NotificationManager.IMPORTANCE_LOW);
             notificationManager.createNotificationChannel(channel);
 //            Intent explainIntent = new Intent("android.intent.action.VIEW");
 //            explainIntent.setData(Uri.parse("https://github.com/Telegram-FOSS-Team/Telegram-FOSS/blob/master/Notifications.md"));
@@ -52,7 +50,8 @@ public class NotificationsService extends Service {
                     startForeground(9999, notification);
                 }
             } catch (Throwable e) {
-                Log.e("TFOSS", "Failed to start push service");
+                FileLog.e(e);
+                stopSelf();
             }
         }
     }
@@ -72,16 +71,6 @@ public class NotificationsService extends Service {
         try {
             stopForeground(true);
         } catch (Throwable ignore) {
-        }
-        SharedPreferences preferences = MessagesController.getGlobalNotificationsSettings();
-        if (preferences.getBoolean("pushService", true)) {
-            Intent intent = new Intent("org.telegram.start");
-            intent.setPackage(getPackageName());
-            try {
-                sendBroadcast(intent);
-            } catch (Exception ex) {
-                // 辣鷄miui 就你事最多.jpg
-            }
         }
     }
 }

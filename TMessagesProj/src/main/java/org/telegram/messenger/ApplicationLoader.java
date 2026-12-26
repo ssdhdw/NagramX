@@ -10,14 +10,11 @@ package org.telegram.messenger;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
-import android.app.AlarmManager;
 import android.app.Application;
-import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
 import android.content.IntentFilter;
-import android.content.SharedPreferences;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageInfo;
 import android.content.res.Configuration;
@@ -70,7 +67,6 @@ public class ApplicationLoader extends Application {
 
     public static ApplicationLoader applicationLoaderInstance;
 
-    private static PendingIntent pendingIntent;
 
     @SuppressLint("StaticFieldLeak")
     public static volatile Context applicationContext;
@@ -417,53 +413,47 @@ public class ApplicationLoader extends Application {
         Utilities.stageQueue.postRunnable(ApplicationLoader::startPushServiceInternal);
     }
 
+    private static volatile boolean pushProviderFailed;
+
+    public static boolean needsInternalPush() {
+        int type = NaConfig.INSTANCE.getPushServiceType().Int();
+        return type == 0 || pushProviderFailed || (type == 1 && BuildConfig.APP_ID == 6);
+    }
+
+    public static boolean isPushServiceEnabled(int account) {
+        return MessagesController.getNotificationsSettings(account).getBoolean("pushService",
+                needsInternalPush() || MessagesController.getInstance(account).config.keepAliveService.get());
+    }
+
+    public static void onPushProviderFailed() {
+        pushProviderFailed = true;
+        startPushService();
+    }
+
     private static void startPushServiceInternal() {
-        if (PushListenerController.getProvider().hasServices()) {
-            return;
+        boolean enabled = false;
+        for (int account = 0; account < UserConfig.MAX_ACCOUNT_COUNT; account++) {
+            if (!UserConfig.getInstance(account).isClientActivated()) continue;
+            if (pushProviderFailed) {
+                ConnectionsManager manager = ConnectionsManager.getInstance(account);
+                manager.setPushConnectionEnabled(manager.isPushConnectionEnabled());
+            }
+            enabled |= isPushServiceEnabled(account);
         }
-        SharedPreferences preferences = MessagesController.getNotificationsSettings(UserConfig.selectedAccount);
-        boolean enabled;
-        if (preferences.contains("pushService")) {
-            enabled = preferences.getBoolean("pushService", true);
-        } else {
-            enabled = MessagesController.getMainSettings(UserConfig.selectedAccount).getBoolean("keepAliveService", false);
-            SharedPreferences.Editor editor = preferences.edit();
-            editor.putBoolean("pushService", enabled);
-            editor.putBoolean("pushConnection", enabled);
-            editor.apply();
-            ConnectionsManager.getInstance(UserConfig.selectedAccount).setPushConnectionEnabled(enabled);
-        }
-        if (enabled) {
-            AndroidUtilities.runOnUIThread(() -> {
-                try {
-                    Log.d("TFOSS", "Starting push service...");
-                    if (NaConfig.INSTANCE.getPushServiceTypeInAppDialog().Bool()) {
-                        applicationContext.startForegroundService(new Intent(applicationContext, NotificationsService.class));
-                    } else {
-                        applicationContext.startService(new Intent(applicationContext, NotificationsService.class));
-                    }
-
-                    Log.d("TFOSS", "Trying to start push service every 10 minutes");
-                    // Telegram-FOSS: unconditionally enable push service
-                    AlarmManager am = (AlarmManager) applicationContext.getSystemService(Context.ALARM_SERVICE);
-                    Intent i = new Intent(applicationContext, NotificationsService.class);
-                    pendingIntent = PendingIntent.getBroadcast(applicationContext, 0, i, PendingIntent.FLAG_IMMUTABLE);
-
-                    am.cancel(pendingIntent);
-                    am.setInexactRepeating(AlarmManager.RTC_WAKEUP, System.currentTimeMillis(), 10 * 60 * 1000, pendingIntent);
-                } catch (Throwable e) {
-                    Log.e("TFOSS", "Failed to start push service");
+        final boolean start = enabled;
+        AndroidUtilities.runOnUIThread(() -> {
+            Intent intent = new Intent(applicationContext, NotificationsService.class);
+            try {
+                if (!start) {
+                    applicationContext.stopService(intent);
+                } else if (NaConfig.INSTANCE.getPushServiceTypeInAppDialog().Bool()) {
+                    applicationContext.startForegroundService(intent);
+                } else {
+                    applicationContext.startService(intent);
                 }
-            });
-
-        } else AndroidUtilities.runOnUIThread(() -> {
-            applicationContext.stopService(new Intent(applicationContext, NotificationsService.class));
-
-            PendingIntent pintent = PendingIntent.getService(applicationContext, 0, new Intent(applicationContext, NotificationsService.class), PendingIntent.FLAG_MUTABLE);
-            AlarmManager alarm = (AlarmManager)applicationContext.getSystemService(Context.ALARM_SERVICE);
-            alarm.cancel(pintent);
-            if (pendingIntent != null) {
-                alarm.cancel(pendingIntent);
+            } catch (IllegalStateException | SecurityException e) {
+                // Android may defer background starts. LaunchActivity retries when visible.
+                FileLog.e(e);
             }
         });
     }
@@ -487,15 +477,18 @@ public class ApplicationLoader extends Application {
 
     private static void initPushServices() {
         AndroidUtilities.runOnUIThread(() -> {
-            if (getPushProvider().hasServices()) {
+            if (NaConfig.INSTANCE.getPushServiceType().Int() == 0) {
+                startPushService();
+            } else if (getPushProvider().hasServices()) {
                 getPushProvider().onRequestPushToken();
+                startPushService();
             } else {
                 if (BuildVars.LOGS_ENABLED) {
                     FileLog.d("No valid " + getPushProvider().getLogTitle() + " APK found.");
                 }
                 SharedConfig.pushStringStatus = "__NO_GOOGLE_PLAY_SERVICES__";
                 PushListenerController.sendRegistrationToServer(getPushProvider().getPushType(), null);
-                startPushService();
+                onPushProviderFailed();
             }
         }, 1000);
     }

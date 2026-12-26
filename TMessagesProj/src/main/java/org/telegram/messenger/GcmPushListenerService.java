@@ -45,7 +45,7 @@ public class GcmPushListenerService extends FirebaseMessagingService {
     }
 
     private static boolean isGooglePushDisabled() {
-        int pushServiceType = NaConfig.getPreferences().getInt(NaConfig.INSTANCE.getPushServiceType().getKey(), 1);
+        int pushServiceType = NaConfig.INSTANCE.getPushServiceType().Int();
         return pushServiceType != 1 && pushServiceType != 3;
     }
 }
